@@ -1,0 +1,1262 @@
+---
+title: ""
+author: ""
+date: ""
+toc: false
+highlight-style: pygments
+format:
+  pdf:
+    pdf-engine: lualatex
+    documentclass: article
+    include-in-header:
+      text: |
+        \usepackage{adjustbox}
+       
+
+
+  html:
+    code-fold: true
+    html-math-method: mathjax  
+jupyter: python3
+execute:
+  echo: false  
+  output: false
+---
+\newpage
+\begin{titlepage}
+    \centering
+    {\Huge \textbf{Applied Financial Econometrics Project} \par}
+    \vspace{2cm}
+    {\LARGE \textbf{s2157060} \par}
+    \vspace{1cm}
+    {\Large University of Edinburgh \par}
+    \vfill
+    {\Large Submitted for Applied Financial Econometrics \par}
+    \vspace{1cm}
+    {\large March 2025 \par}
+    \vfill
+    \includegraphics[width=0.4\textwidth]{/Users/Matthew/Desktop/Dissertation/writing/Illustrative Images/uni_logo.pdf}
+    \vfill
+\end{titlepage}
+\newpage
+
+  \tableofcontents
+\newpage
+```{python, messages = FALSE, warnings = FALSE}
+import pandas as pd
+import numpy as np
+import math
+import matplotlib.pyplot as plt 
+from scipy.stats import skew, kurtosis
+import statsmodels.tsa.api as smt
+import scipy.stats as stats
+import statsmodels.api as sm
+import statsmodels.stats.api as sms
+from statsmodels.stats.diagnostic import het_arch
+from statsmodels.graphics.tsaplots import plot_acf
+from statsmodels.graphics.tsaplots import plot_pacf
+import itertools
+from statsmodels.tsa.arima.model import ARIMA
+from arch import arch_model
+
+## Load in the data downloaded from Orbis
+
+df = pd.read_excel('/Users/Matthew/Desktop/The Master Folder/AFE/Results.xlsx')
+df.head()
+df['date'] = pd.to_datetime(df['Date'])
+df['daily_close'] = df['Close'] 
+
+## Check it all looks ok
+
+print(df['daily_close'].head())
+print(df['date'].head())
+
+## Create the return and log return columns
+
+df['perc_return'] = 100*(df['daily_close'] - df['daily_close'].shift(1))/df['daily_close'].shift(1)
+df['log_return'] = np.log(df['daily_close'] / df['daily_close'].shift(1))
+print(df[['date', 'daily_close', 'perc_return', 'log_return']].head())
+
+## Restrict date range to last 5 years (start of 2020)
+
+df = df[df['date'] >= '2020-01-01']
+
+## Make sure it worked
+print(df['date'].min())
+
+## Plots of the return series
+df = df.dropna()
+return_metrics = ['log_return']
+
+for metric in return_metrics:
+  plt.plot(df['date'], df[metric], label=metric)
+  
+  ylabel_text = metric.replace("_", " ").replace("perc", "Percent").replace("return", "Return").replace("log", "Log")
+  plt.xlabel('Date')
+  plt.ylabel(ylabel_text)
+  plt.title('Return Series Over Time')
+  plt.legend()
+  plt.grid(True)
+  plt.show()
+  
+## Histograms of the return series distribution
+    ##  AI was used to add in the normal distribution line
+
+for metric in return_metrics:
+    mean = df[metric].mean()
+    std_dev = df[metric].std()
+    x = np.linspace(df[metric].min(), df[metric].max(), 100)
+    y = stats.norm.pdf(x, mean, std_dev) * len(df[metric]) * (df[metric].max() - df[metric].min()) / 50
+
+    # Plot the histogram
+    plt.hist(df[metric], bins=50, alpha=0.75, color='blue', edgecolor='black', density=False, label="Data Histogram")
+
+    # Overlay the normal distribution curve
+    plt.plot(x, y, 'r', linewidth=2, label="Normal Distribution")
+
+    plt.hist(df[metric], bins=50, alpha=0.75, color='blue', edgecolor='black')
+    ylabel_text = metric.replace("_", " ").replace("perc", "Percent").replace("return", "Return").replace("log", "Log")
+    plt.xlabel(ylabel_text)
+    plt.ylabel('Frequency')
+    plt.title(f'Histogram of {ylabel_text}')
+    plt.grid(True)
+    plt.show()
+  
+
+
+## Summary stats of the return series
+# Create the weekly sample for variance ratio
+
+df_weekly = df.resample('W-Mon', on='date').last()
+df_weekly['perc_return'] = 100 * (df_weekly['daily_close'] - df_weekly['daily_close'].shift(1)) / df_weekly['daily_close'].shift(1)
+df_weekly['log_return'] = np.log(df_weekly['daily_close'] / df_weekly['daily_close'].shift(1))
+
+
+for metric in return_metrics:
+    print(f'Mean of {metric} is {df[metric].mean()}')
+    print(f'Variance of {metric} is {df[metric].var()}')
+    print(f'Skew of {metric} is {skew(df[metric].dropna())}')
+    print(f'Kurtosis of {metric} is {kurtosis(df[metric].dropna())}')
+    print(f'Autocorrelation of {metric} is {df[metric].autocorr(lag=1)}')
+    df[f'squared_{metric}'] = df[metric]**2
+    print(f'Squared Autocorrelation of {metric} is {df[f"squared_{metric}"].autocorr(lag=1)}')
+    print(f'Variance ratio of {metric} is {df_weekly[metric].var()/(5*df[metric].var())}')
+    #ARCH test
+    test_stat, p_value, _, _ = het_arch(df[metric])
+    print(f"ARCH Test Statistic: {test_stat}")
+    print(f"ARCH Test p-value: {p_value}")
+    # normality test with JB
+    statistic, p_value = stats.jarque_bera(df[metric].dropna())
+
+    print(f"Jarque-Bera Test Statistic: {statistic}")
+    print(f"p-value: {p_value}")
+
+
+
+## Plot the ACF, ACF^2, and PACF results
+
+plot_acf(df['log_return'].dropna(), lags=30)
+plt.title("Autocorrelation of Log Returns")
+plt.show()
+
+plot_acf(df['squared_log_return'].dropna(), lags=30)
+plt.title("Autocorrelation of Squared Log Returns")
+plt.show()
+
+plot_pacf(df['log_return'], lags=30, method='ywm')
+plt.title("Partial Autocorrelation Function (PACF) for Returns")
+plt.show()
+
+# -------------------------------
+# Data Preparation
+# -------------------------------
+df = pd.read_excel('/Users/Matthew/Desktop/The Master Folder/AFE/Results.xlsx')
+df['date'] = pd.to_datetime(df['Date'])
+df['daily_close'] = df['Close']
+
+# Calculate log returns
+df['log_return'] = np.log(df['daily_close'] / df['daily_close'].shift(1))
+
+# Use data from 2020 onward and drop NA values
+df = df[df['date'] >= '2020-01-01'].dropna()
+
+# Prepare DataFrame: sort, set index, assign business-day frequency
+df['Date'] = pd.to_datetime(df['Date'])
+df = df.sort_values(by='Date').set_index('Date')
+df = df.asfreq('B')  # set business-day frequency
+# Scale log returns (×1000) to avoid numerical issues during estimation
+df['scaled_return'] = df['log_return'] * 1000
+
+# -------------------------------
+# Split Data: Training and Test
+# -------------------------------
+# Use all but last 20 observations as training and last 20 as test
+train = df.iloc[:-20]
+test = df.iloc[-20:]
+
+# -------------------------------
+# Model 1: ARMA(2,0,3) on Returns Alone
+# -------------------------------
+arma_model = ARIMA(train['scaled_return'], order=(2, 0, 3))
+arma_fit = arma_model.fit()
+print("ARMA(2,0,3) Model Summary:")
+print(arma_fit.summary())
+
+# In-sample predictions and confidence intervals (back-scale to log returns)
+arma_pred_in = arma_fit.get_prediction().predicted_mean / 1000
+arma_ci_in = arma_fit.get_prediction().conf_int() / 1000
+arma_pred_in.index = train.index
+arma_ci_in.index = train.index
+
+# Compute in-sample performance metrics for ARMA
+arma_mse = np.mean((arma_pred_in - train['log_return'])**2)
+arma_rmse = np.sqrt(arma_mse)
+
+# 5-day out-of-sample forecast for ARMA
+arma_forecast_obj = arma_fit.get_forecast(steps=5)
+arma_forecast = arma_forecast_obj.predicted_mean / 1000
+arma_forecast_ci = arma_forecast_obj.conf_int() / 1000
+arma_forecast.index = test.index[:5]
+arma_forecast_ci.index = test.index[:5]
+
+# -------------------------------
+# Model 2: Integrated AR-GARCH Model
+# (Mean: AR(2); Volatility: GARCH(1,1))
+# -------------------------------
+# Clean training data for integrated model (drop non-finite values)
+train_clean = train[np.isfinite(train['scaled_return'])]
+integrated_model = arch_model(train_clean['scaled_return'], mean='AR', lags=3, vol='GARCH', p=1, q=1)
+integrated_fit = integrated_model.fit(disp='off')
+print("Integrated AR-GARCH Model Summary:")
+print(integrated_fit.summary())
+
+# In-sample fitted values for integrated model:
+# Compute fitted values as (actual scaled return - residuals), then back-scale.
+int_fitted_in = (train_clean['scaled_return'] - integrated_fit.resid) / 1000
+int_fitted_in.index = train_clean.index
+
+# Compute in-sample performance metrics for AR-GARCH
+int_mse = np.mean((int_fitted_in - train_clean['log_return'])**2)
+int_rmse = np.sqrt(int_mse)
+
+# --- Heteroskedastic Confidence Intervals for In-Sample Predictions ---
+# Obtain the fitted conditional standard deviation and scale back to log return scale
+int_cond_vol = integrated_fit.conditional_volatility / 1000
+# Construct the 95% CI using ±1.96*conditional std
+int_ci_in = pd.DataFrame({
+    'lower': int_fitted_in - 1.96 * int_cond_vol,
+    'upper': int_fitted_in + 1.96 * int_cond_vol
+}, index=train_clean.index)
+
+# 5-day out-of-sample forecast for integrated model:
+forecast_int = integrated_fit.forecast(horizon=5)
+int_forecast_mean = forecast_int.mean.iloc[0] / 1000   # point forecasts (Series of length 5)
+int_forecast_var  = forecast_int.variance.iloc[0]        # variance forecasts (Series of length 5)
+int_forecast_std  = np.sqrt(int_forecast_var) / 1000
+int_forecast_lower = int_forecast_mean - 1.96 * int_forecast_std
+int_forecast_upper = int_forecast_mean + 1.96 * int_forecast_std
+# Align forecast index with test dates
+int_forecast_mean.index = test.index[:5]
+int_forecast_lower.index = test.index[:5]
+int_forecast_upper.index = test.index[:5]
+int_forecast_ci = pd.DataFrame({'lower': int_forecast_lower, 'upper': int_forecast_upper}, index=test.index[:5])
+
+# Combine in-sample AR-GARCH predictions and out-of-sample forecast for the whole range
+int_pred_all = pd.concat([int_fitted_in, int_forecast_mean])
+
+# -------------------------------
+# Plotting: Separate Side-by-Side Graphs for Each Model
+# -------------------------------
+fig, axes = plt.subplots(1, 2, figsize=(16, 6))
+
+# ARMA Model Plot (Left)
+axes[0].plot(train.index, train['log_return'], label='Actual Log Returns', color='black', lw=1)
+axes[0].plot(train.index, arma_pred_in, label='ARMA Fitted', color='blue')
+axes[0].fill_between(train.index, arma_ci_in.iloc[:, 0], arma_ci_in.iloc[:, 1], color='blue', alpha=0.2)
+axes[0].plot(arma_forecast.index, arma_forecast, 'o', label='ARMA Forecast', color='blue')
+axes[0].fill_between(arma_forecast.index, arma_forecast_ci.iloc[:, 0], arma_forecast_ci.iloc[:, 1], color='blue', alpha=0.2)
+axes[0].set_title('ARMA(2,0,3) Model')
+axes[0].set_xlabel('Date')
+axes[0].set_ylabel('Log Return')
+axes[0].legend()
+axes[0].grid(True)
+
+# Integrated AR-GARCH Model Plot (Right)
+axes[1].plot(train.index, train['log_return'], label='Actual Log Returns', color='black', lw=1)
+axes[1].plot(int_pred_all.index, int_pred_all, label='AR-GARCH Prediction', color='red')
+# Add in-sample heteroskedastic CI
+axes[1].fill_between(int_ci_in.index, int_ci_in['lower'], int_ci_in['upper'], color='red', alpha=0.2, label='In-Sample 95% CI')
+# Mark the forecast period for clarity
+axes[1].plot(int_forecast_mean.index, int_forecast_mean, 'o', label='AR-GARCH Forecast', color='red')
+axes[1].fill_between(int_forecast_ci.index, int_forecast_ci['lower'], int_forecast_ci['upper'], color='red', alpha=0.2, label='Forecast 95% CI')
+axes[1].set_title('Integrated AR-GARCH Model')
+axes[1].set_xlabel('Date')
+axes[1].set_ylabel('Log Return')
+axes[1].legend()
+axes[1].grid(True)
+
+plt.tight_layout()
+plt.show()
+
+# -------------------------------
+# Print Forecast Outputs to Console
+# -------------------------------
+# For ARMA model
+arma_forecast_df = pd.concat([arma_forecast, arma_forecast_ci], axis=1)
+arma_forecast_df.columns = ['Point Forecast', 'Lower 95% CI', 'Upper 95% CI']
+print("ARMA 5-Day Forecasts:")
+print(arma_forecast_df)
+
+# For Integrated AR-GARCH model
+int_forecast_df = pd.concat([int_forecast_mean, int_forecast_ci], axis=1)
+int_forecast_df.columns = ['Point Forecast', 'Lower 95% CI', 'Upper 95% CI']
+print("\nIntegrated AR-GARCH 5-Day Forecasts:")
+print(int_forecast_df)
+
+# -------------------------------
+# Create and Output LaTeX Table for the Forecasts
+# -------------------------------
+# Merge both forecasts into a single DataFrame for a side-by-side comparison
+merged_forecasts = pd.DataFrame({
+    'ARMA Point Forecast': arma_forecast_df['Point Forecast'],
+    'ARMA Lower 95% CI': arma_forecast_df['Lower 95% CI'],
+    'ARMA Upper 95% CI': arma_forecast_df['Upper 95% CI'],
+    'AR-GARCH Point Forecast': int_forecast_df['Point Forecast'],
+    'AR-GARCH Lower 95% CI': int_forecast_df['Lower 95% CI'],
+    'AR-GARCH Upper 95% CI': int_forecast_df['Upper 95% CI']
+})
+
+latex_table = merged_forecasts.to_latex(index=True, float_format="%.4f")
+print("\nLaTeX Formatted Forecast Table:\n")
+print(latex_table)
+
+# -------------------------------
+# Create and Output LaTeX Table for In-Sample Performance Metrics
+# -------------------------------
+# Build a DataFrame with in-sample performance stats for each model
+performance_df = pd.DataFrame({
+    'In-Sample MSE': [arma_mse, int_mse],
+    'In-Sample RMSE': [arma_rmse, int_rmse]
+}, index=['ARMA', 'Integrated AR-GARCH'])
+
+latex_perf_table = performance_df.to_latex(float_format="%.6f")
+print("\nLaTeX Formatted In-Sample Performance Table:\n")
+print(latex_perf_table)
+
+
+```
+
+\newpage
+# Does this series match the stylised facts 
+
+
+The relevant stylised facts to our series relate to: Kurtosis and Skew, Volatility Clustering, Departure from normality, and Long range dependence as per the lecture notes.
+
+We begin by plotting the series to gain an approximate understanding of the return. This can be seen in @fig-stylised_facts.
+
+
+Looking at the data it appears that the mean is constant for our time period in line with our stylised facts. The variance appears non constant with major fluctuations early in the series. This would indicate that volatility clustering is present, though it is relatively constant for the rest of the series. This clustering can cause trouble for statistical methods as a departure from both homoskedasticity and the normal distribution (Mandelbrot, 1963). 
+
+We will test for volatility clustering using the squared log returns autocorrelation function. We plot the squared log return autocorrelation coefficients in @fig-stylised_facts to see if they are statistically different from zero.
+
+The regression we are running is:
+$$
+{\small
+r_t^2 = \alpha_0 + \sum_{i=1}^{q} \alpha_i r_{t-i}^2 + \epsilon_t
+}
+$$
+
+Where $r_t^2$ is the squared return at time $t$, representing the magnitude or variability of the return. $\alpha_0$ is the constant term, representing the baseline level of volatility. $\alpha_i$ are the coefficients for the lagged squared returns $r_{t-i}^2$, capturing the influence of past squared returns on current squared returns. $\epsilon_t$ is the error term at time $t$, which represents the part of volatility not explained by the past squared returns. $q$ represents the number of lags used in the regression, indicating how many past squared returns are considered in the model. We will plot a blue band onto our graph for the 95% confidence interval for ease of reading, see @fig-stylised_facts.
+
+We can clearly see a number of lags of the square return are statistically different from 0 from the graph. This leads us to reject the null hypothesis and conclude there is evidence of volatility clustering at the 95% significance level. 
+
+Let us calculate the skew and kurtosis of our data to see if they match the stylised facts on returns. 
+
+The formula and result for skew and kurtosis are as follows:
+
+$$
+{\small
+Skewness = \frac{1}{n} \sum_{i=1}^{n} \left( \frac{r_i - \bar{r}}{s} \right)^3 = 0.640
+\quad
+Kurtosis = \frac{1}{n} \sum_{i=1}^{n} \left( \frac{r_i - \bar{r}}{s} \right)^4 = 13.843
+}
+$$
+where $r_i$ represents the returns, $\bar{r}$ is the mean of the returns, $s$ is the sample standard deviation, and $n$ is the number of observations.
+
+
+The large kurtosis indicates the data is leptokurtic is in agreement with the stylised facts. Our data exhibits a slight positive skew, which is the opposite of what is expected.
+
+We can plot the distribution of log returns with a histogram and layer the normal distribution on top to see this realisation in @fig-stylised_facts.
+
+We will test for divergence from the normal distribution using a Jarque–Bera test. The Jarque–Bera test statistic is outlined below. We test the null hypothesis *$H_0:$ The data is normally distributed* against *$H_1:$ The data is not normally distributed* at the 5% significance level on a chi-squared distribution with 2 degrees of freedom:
+
+$$
+JB = \frac{n}{6} \left( S^2 + \frac{(K - 3)^2}{4} \right) \sim \chi^2_2 \quad JB = 10404.39
+$$
+
+with a p-value < 0.0001
+
+Where $n$ is the sample size, $S$ is the sample skewness, and $K$ is the sample kurtosis.
+
+Our value of 10404.39 is significant at the 5% significance level, we reject the null hypothesis and conclude that there is evidence of departure from the normal distribution. This is in line with our stylised facts.
+
+We will also test for autocorrelation in the returns for short range dependence. We expect there to be some dependence, as found by Lo (1991), who established that there was no long range dependence in financial returns once short range dependence is taken into account. To do this we will use the autocorrelation function and partial autocorrelation function to investigate the presence of autocorrelation of returns. We will plot both of these with 30 lags and observe the plot to see if there is significant autocorrelation. The formula for the autocorrelation function is:
+
+$$
+ACF(k) = \frac{\sum_{t=k+1}^{T} (r_t - \bar{r}) (r_{t-k} - \bar{r})}{\sum_{t=1}^{T} (r_t - \bar{r})^2}
+$$
+where $r_t$ is the return at time $t$, $\bar{r}$ is the mean return, and $k$ represents the lag, the standard deviation for testing significance is computed according to Bartlett’s formula for sampling autocorrelated time series (Bartlett, 1946).
+
+While the partial autocorrelation is:
+$$
+PACF(k) = \text{Corr}(r_t, r_{t-k} | r_{t-1}, r_{t-2}, \dots, r_{t-k+1})
+$$
+
+where $r_t$ represents the return at time $t$, and $PACF(k)$ is the correlation between the return at time $t$ and the return at time $t-k$, after controlling for all the intermediate lags from 1 to $k-1$.
+
+
+Our autocorrelation and partial autocorrelation graphs in @fig-stylised_facts have values substantually outside of the 95% confidence interval around 0 for many lags. In particular lags 1 and 2 are large and outside, while three borders on significance and many later lags are significant. We can reject the null hypothesis from this and say there is evidence of autocorrelation at the 95% significance level.
+
+
+# Modelling the series
+
+We need to take care in chosing our model. Our model displays some autocorrelation and volatility clustering. This implies we have a moving average as our autocorrelation persists for a few days, as such we will begin with an ARMA model, which allows for autocorrelation effects. We refer to  the partial autocorrelation graph to estimate the order of the AR function, it is slightly unclear as the 3rd lag is on the border or outside the 95% confidence interval around 0 but many later lags have large values. After an intial exploration we found that ARMA(2, 3) worked best when considering accuracy and overfitting  despite later lags having some relevance. This specification had the lowest Akaike Information Criterion (AIC) and Bayesian Information Criterion (BIC) values of all the models (Burnham & Anderson, 2004) which measure the accuracy of a model when considering model complexity. The regression for the ARMA(2, 3) is below:
+
+$$
+r_t = \mu + \phi_1 r_{t-1} + \phi_2 r_{t-2} + \theta_1 \epsilon_{t-1} + \theta_2 \epsilon_{t-2} + \theta_3 \epsilon_{t-3} + \epsilon_t
+$$
+
+Where $r_t$ is the return at time $t$, $\mu$ is the mean return, $\phi_1, \phi_2$ are the autoregressive (AR) coefficients for lags 1 and 2, capturing the relationship between past returns and current returns, $\theta_1, \theta_2, \theta_3$ are the moving average (MA) coefficients for lags 1, 2, and 3, capturing the impact of past error terms on current returns, $\epsilon_t$ is a white noise error term with zero mean and constant variance.  
+
+The graph of the prediction is in @fig-2 and the estimated model parameters from the ARMA(2,3) regression are:  
+
+$$
+{\small
+r_t = \underset{(0.53)}{0.38500} + \underset{(0.023)}{-1.6966} r_{t-1}^{***} - \underset{(0.024)}{0.8644} r_{t-2}^{***} + \underset{(0.028)}{1.6295} \epsilon_{t-1}^{***} - \underset{(0.037)}{0.8666} \epsilon_{t-2}^{***} + \underset{(0.022)}{0.0708} \epsilon_{t-3}^{***} + \epsilon_t
+}
+$$  
+
+
+To improve on this model we can add in modelling of the heteroskedasticity using a generalised autoregression clustered heteroskedasticity model (GARCH). First we will test the residuals of our ARMA model to see if this is likely to provide much of an improvement.
+
+We test the residuals in an ARCH test which regresses the squared residuals of our first model on its lags and test if any of the lags are statistically significant. More formally we test:
+$$
+{\small
+\epsilon_t^2 = \alpha_0 + \alpha_1 \epsilon_{t-1}^2 + \alpha_2 \epsilon_{t-2}^2 + \cdots + \alpha_q \epsilon_{t-q}^2 + u_t, \quad H_0: \alpha_1 = \alpha_2 = \cdots = \alpha_q = 0
+}
+$$
+
+Against the alternative that at least one $\alpha_i$ is non-zero
+
+The ARCH test statistic is computed as the number of observations in the auxiliary regression multiplied by the $R^2$ of the regression. 
+
+The ARCH test stat from our data has a value of 281.02 and a p value of 1.586e-54, making it significant at < 1% significance level. 
+We reject the null hypothesis and find that the variance exhibits serial correlation. 
+
+To account for this in our modelling we can add in a GARCH model to our ARMA model. Unfortunately, there is no python package that integrates GARCH into ARMA, only allowing an AR-GARCH model. Regardless, we will create a model of this specification to account for heteroskedasticity in our model. We chose a GARCH(1, 1) model for the variance modelling after some testing, in line with the parsimony principle to balance complexity and avoid overfitting. It was also selected due to its common use in financial econometrics, since its development by Bollerslev (1986) who managed to generalise Engles' ARCH process. The forcast and CI of this model are also in @fig-2, as we can see there is a great increase in the accuracy of the dynamic CI as it considers prior shocks. 
+
+
+We can try and include exogenous variables to better model our series. For example, including the market return the day before might hold information, as many stocks, especially large companies such as this, are correlated with overall market movement. We create a ARIMAX model with the same ARMA(2, 3) parameters with the addition of a lag of market return from the S&P 500 and dynamic heteroskedastic confidence intervals. The graph of this model is shown in @fig-3. Essentialy we have simply added another variable for market return to the ARMA(2, 3), and scaled the 95% CI by the variance of the previous 20 trading day period. 
+To compare the accuracy of each model we compare their in sample accuracy. These are found in the table below:
+
+```{=latex}
+
+\begin{tabular}{lrr}
+\toprule
+ & In-Sample MSE & In-Sample RMSE \\
+\midrule
+ARMA & 0.000334 & 0.018283 \\
+Integrated AR-GARCH & 0.000354 & 0.018827 \\
+ARIMA w/ Exog & 0.000231 & 0.015196 \\
+\bottomrule
+\end{tabular}
+
+```
+We can see from this table that all the models perform relatively well, however the ARIMA with market return is more accurate than both methods. On top of this, the CI of this model appears more close to the data, accurately capturing the movements of the returns dynamically. For this reason this model is likely best for forecasting. The forecasts for each of the models are found below.
+
+```{=latex}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{l|rr|rr|rr}
+\toprule
+ & \multicolumn{2}{c|}{ARMA Model} & \multicolumn{2}{c|}{AR-GARCH Standard} & \multicolumn{2}{c}{AR-GARCH Hetero} \\
+Date & Point Forecast & CI & Point Forecast & CI & Point Forecast & CI \\
+\midrule
+2025-02-04 & -0.0029 & [ -0.0387, 0.0329] & -0.0011 & [ -0.0364, 0.0341] & -0.0011 & [ -0.0401, 0.0378] \\
+2025-02-05 &  0.0004 & [ -0.0355, 0.0363] &  0.0007 & [ -0.0349, 0.0362] &  0.0007 & [ -0.0383, 0.0396] \\
+2025-02-06 &  0.0003 & [ -0.0359, 0.0364] & -0.0003 & [ -0.0360, 0.0354] & -0.0003 & [ -0.0392, 0.0387] \\
+2025-02-07 & -0.0026 & [ -0.0388, 0.0337] & -0.0018 & [ -0.0375, 0.0339] & -0.0018 & [ -0.0407, 0.0372] \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+```
+# Does the efficient market hypothesis hold in your price series?
+
+To test if the efficient market hypothesis holds for our price series we will conduct two tests. The first is to test for autocorrelation, something we believe is present in our series from the previous parts.
+The second test we will conduct is the variance ratio test for the weekly, compared to the daily, variance. We will conduct both tests at the 95% significance level. 
+
+### Autocorrelation test
+We test $H_0$: the correlation between the return in period $t$ and its lags are 0,$\beta_1 = ... = \beta_n = 0$ against the alternative that at least one $\beta_i$ is non zero. We run this test on 3 lags using the autocorrelation function.
+We test log returns with the folowing equation and check if 0 is inside the 95% confidence interval with the following formulae as in the first question:
+$$
+ACF(k) = \frac{\sum_{t=k+1}^{T} (r_t - \bar{r}) (r_{t-k} - \bar{r})}{\sum_{t=1}^{T} (r_t - \bar{r})^2} \quad \sim \quad N(0, \frac{1}{T})
+$$
+
+$$
+CI_{0.95} = [ACF(k)±1.96× \frac{1}{\sqrt T}]
+$$
+
+Testing on 3 lags we have the following results:
+
+```{python, echo = False, results = 'hide'}
+from statsmodels.tsa.stattools import acf
+
+
+# are autocorrelations jointly significant
+log_returns = df['log_return'].dropna()
+
+# Calculate autocorrelations up to lag 3
+acf_values, confint = acf(log_returns, nlags=3, alpha=0.05)
+
+print("ACF Values:", acf_values)
+print("Confidence Intervals:", confint)
+```
+
+```{=latex}
+{\centering
+  \begin{tabular}{|c|c|c|}
+    \hline
+    \text{Lag} & \text{ACF Value} & \text{Confidence Interval} \\
+    \hline
+    0 & 1.0000 & [1.0000, 1.0000] \\
+    1 & -0.1163 & [-0.1708, -0.0618] \\
+    2 & 0.1347 & [0.0794, 0.1899] \\
+    3 & -0.0701 & [-0.1263, -0.0139] \\
+    \hline
+  \end{tabular}
+}
+```
+As we can see none of the 95% confidence intervals contain 0. From this we reject the null hypthesis that there is no autocorrelation in our series, violating the efficient market hypothesis. For further evidence we can refer back to the appropriate plot in @fig-stylised_facts. The presence of autocorrelation violates the weak-EMH according to the Fama (1970) framework, detecting significant autocorrelation in returns violates the weak-form EMH because it suggests that past price movements can be systematically exploited for profitable predictions, which should be impossible in an efficient market.
+
+
+### Variance Ratio Test
+
+We test further against the EMH through predictability of variance, $H_0$: the log returns follow a random walk, meaning the variance ratio is equal to 1, against the alternative that the log returns do not follow a random walk. We use the variance ratio test for multiple lags.
+
+We calculate the variance ratio as described in the lecture notes:
+$$
+VR(k) = \frac{\frac{1}{T} \sum_{t=1}^{T} (r_{nt} - \bar{r}_n)^2}{k \cdot \frac{1}{T} \sum_{t=1}^{T} (r_t - \bar{r})^2} \quad \sim \quad N(1, \sigma^2) \quad \sigma^2 = \frac{2(k-1)(2k-1)}{3kn}
+$$
+
+$$
+CI_{0.95} = \left[ VR(k) \pm 1.96 \times \sigma \right]
+$$
+Calculating the statistic for a week (5 trading days) gives the following result:
+
+```{python}
+#| output: false
+import numpy as np
+import pandas as pd
+
+# Assuming df['log_return'] is daily log returns and you want weekly variance
+# Resample to get weekly log returns (sum of daily returns for each week)
+df_weekly = df['log_return'].resample('W').sum()
+
+# Now calculate the variance for weekly log returns
+weekly_variance = df_weekly.var()
+
+# Calculate the variance of a single return (log_return), this is the denominator
+single_variance = df['log_return'].var()
+
+# For variance ratio over 5 periods (lags)
+k = 5  # Number of periods (weeks)
+variance_ratio = weekly_variance / (k * single_variance)
+
+# Calculate standard error for the variance ratio (Assuming large n for normal approximation)
+n = len(df_weekly)  # Number of weekly observations
+se_vr = np.sqrt((2 * (k - 1) * (2 * k - 1)) / (3 * k * n))
+
+# 95% Confidence interval for the variance ratio
+ci_lower = variance_ratio - 1.96 * se_vr
+ci_upper = variance_ratio + 1.96 * se_vr
+
+# Print the results
+print(f"Variance Ratio: {variance_ratio}")
+print(f"Standard Error: {se_vr}")
+print(f"95% Confidence Interval: [{ci_lower}, {ci_upper}]")
+
+```
+
+$$
+VR(5) = 0.8185, \quad CI = [0.5576682770710508, 1.0793697228463]
+$$
+
+We fail to reject the null hypothesis at the 95% confidence interval in this case as the value 1 is within confidence interval, meaning our value of 0.8185 is not statistically different from 1. This does not violate the EMH. This comes as a surprise as our ARCH test was so significant earlier in this study. This might be explained by the regression of deviations in the EMH in the short term to becoming consistent in the long run (Campbell, Lo, & MacKinlay, 1997). Although our autocorrelation study at the daily level was significant the aggregation over a higher timeframe can often see a return to market efficiency.
+
+Given the statistically significant autocorrelation present in our series we can say that the log return violates the weak-EMH.
+
+# Pair trading explanation and construction
+
+The rationale of pair trading is that instead of making a bet on the overall price movement of a stock or portfolio we are instead only betting that short term disturbances converge to a well established long term relationship over a period. This strategy leverages the statistical property of cointegration, where two individually non-stationary price series have a stationary linear combination, indicating a stable long-term equilibrium relationship (Engle and Granger, 1987).
+
+One benefit is that the strategy is market neutral, as even if the market as a whole moves in one direction the long and short position offset eachother. The only thing that matters is the relative movement between the stocks which eliminates large parts of the systematic market risks (Gatev, Goetzmann, & Rouwenhorst, 2006)
+In practice this means identifying the long term equilibrium and looking for deviations from this equilibrium, without evidence for the long run relationship changing. Once a suitable divergence has been found we take a long position in the stock that is below its usual equilibrium relationship and a short one in the stock above it, then wait for the series to converge back to the long run equilibrium and profiting from it.
+
+We can create a fictional series that would be appropriate for pair trading by defining a relationship between our price series and adding in random variation to accurately mimic a degree of randomness in day to day returns. The long term relationship between these series could take many forms but one of the easiest to imagine creating a trading strategy for is simply a simple scaling of the price. This series would be easy to pair trade by identifing periods when the series diverge from this relationship and trading on that information, holding a long and short position and closing trades to profit on the relative price change. We can construct such a series with the equation:
+
+$$
+Pair\ Price_i = 0.7* Price_i + \epsilon_i, \quad  \epsilon \sim N(0, \sigma^2) 
+$$
+
+In our model deviations ($\epsilon_i$) are assumed stationary and will revert to the mean over time, forming the theoretical basis for profitable pair trading. Trades are initiated when prices deviate significantly from this linear relationship, expecting convergence.
+
+However, several critical assumptions must hold for pair trading to be consistently effective. Firstly, the relationship between the paired securities must be cointegrated and stable over time, without structural breaks. Structural breaks, possibly due to fundamental changes in company performance or macroeconomic conditions, can disrupt the equilibrium, causing sustained divergence and significant losses (Caldeira and Moura, 2013). Secondly, the strategy relies heavily on sufficient market liquidity and low transaction costs; otherwise, gains from mean reversion may be significantly reduced or eliminated by execution costs (Do and Faff, 2010). Thirdly, pair trading assumes that deviations from equilibrium are temporary rather than indicative of a permanent change in the relative valuation of the securities.
+
+There are also inherent shortcomings in the theoretical foundations and practical execution of pair trading. Model mis-specification poses a significant risk—simple linear relationships may not fully capture the complexities of real-world price dynamics, which are often influenced by factors like investor sentiment, news events, or regulatory changes (Do and Faff, 2010). Additionally, persistent divergence from equilibrium could signal a fundamental shift rather than a short-term anomaly, potentially leading to prolonged losses. Finally, the assumption of normality and stationarity in the error term ($\epsilon_i$) may oversimplify real market conditions, which frequently exhibit fat tails and volatility clustering, thus increasing the risk of unexpected outcomes.
+
+In conclusion, pair trading offers a theoretically appealing and market-neutral approach to capturing relative value opportunities based on mean reversion. Nevertheless, its practical effectiveness is contingent upon stringent assumptions regarding stability, liquidity, and market conditions, which traders must rigorously validate and continuously monitor to ensure robust performance.
+
+# Event Analysis on CEO Assassination 
+
+This section will contatin a theoretical overview of event analysis and an empirical investigation utilising the methodology. 
+
+We will begin with some explination on the key developments in the literature, including the strength of assumptions and methodologies before investigating an event. We will investigate log returns for Unitedhealth Group in an event study around the date 4/12/2024, the assasination of their then CEO Brian Thompson. 
+
+```{tex}
+
+```
+Event studies evaluate the impact of specific events, such as CEO assassinations, dividend announcements, or earnings surprises, on financial metrics like returns and volatilit. The most common metric to investigate is returns, though it can be applied to other measures, such as variance, to reveal changes in uncertainty and investor sentiment (Brown & Warner, 1985).
+
+The central idea of event analysis is to isolate the effect of an event by comparing observed returns (or any metric) during a specific event window against the expected value during that period without an event. The expected value can be calculated through historical or model-based methods. Initially, event study methodologies employed simple market-adjusted models such as the Capital Asset Pricing Model (CAPM) framework where abnormal returns are computed as deviations from expected returns predicted by a market model (Fama et al., 1969).
+Introducing more robust methods for estimating expected returns, controlling for volatility clustering, and handling event-induced variance significantly improved the methodology. Brown and Warner (1985) highlighted methodological issues in daily event studies and proposing more rigorous testing procedures by including the variance induced by the event in modelling and taking consideration for the non-normal distribution of returns. These changes helped to address strict assumptions about homoskedasticity and the distribtuion of disturbances which were known to be untrue even at that time which significantly increased robustness. Further improvements in volatility modelling came from the Generalized Autoregressive Conditional Heteroscedasticity (GARCH) models by Engle (1982), which alloed better handling of volatility clustering, which is very common in financial return data.
+
+Further benefits of event study include that we are not only able to see the effect of the event but also anticipatory effects. Perhaps the best know application of event study is in the Pre/Post Earnings Announcement Drift phenomenon, identified by Ball and Brown (1968), which found that the market did not react instantaneously to the information of an earnings call, with drift persisting for weeks. They effectively used event study to also identify the anticipatory effects of the earnings call event. As noted by Binder(1998) in order to make inference about the results one must be very careful as ommitted variables (e.g. dividend announcements) could be impactful on event study analysis and lead to spurious relationships. Regardless of these limitations event analysis remains a highly effective tool for determining the immediate and long term effects of an event, allowing for accurate construction of models and even identifying profitable strategies for market participants. 
+
+In our event study we will use the relativley simple methodology found in the course textbook (Hurn, Martin, Yu, and Phillips, 2020) which consists of a regression on a periods return on the market return, and a series of dummy variables for time periods. In essence forming a CAPM model with market return on the RHS rather than LHS. We will use weekly log returns, so that we have an event period of one week. We will define the pre-event period of 8 weeks before the assasination, the event period of week of the assasination ($t = 0$), and the post event period 8 weeks afterwards. The regression we run is as follows:
+
+$$
+r_t = \alpha + \beta_1 r_{m,t} + \sum^{8}_{i = -8} \delta_i I_{i} + \hat{u}
+$$
+
+```{=latex}
+\[ 
+  I_{i} 
+\begin{cases}
+  1 & if \ t = i \\
+  0 & otherwise
+\end{cases}
+\]
+```
+Where $r_t$ is the log return on week $t$, $r_{m,t}$ is the log market return that week, measured on some index, $I_{i}$ is a dummy variable indicator function, and $\hat{u}$ is the error term. The coefficients ($\delta_i$) for the weekly dummys will tell us if the event had any effect on returns. 
+
+```{python}
+#| output: false
+# I forgot to save creating the dummies, but the task is trivial. I apologise and may return here if time permits
+# Download S&P 500 data drom the Nasdaq website and merge it to our returns. 
+
+# Read the dataset
+df_market = pd.read_csv('/Users/Matthew/Desktop/The Master Folder/AFE/market_data.csv', parse_dates=['Date'])
+
+# Ensure the data is sorted by date
+df_market = df_market.sort_values(by='Date')
+
+# Compute log market returns
+df_market['log_market_return'] = np.log(df_market['Close'] / df_market['Close'].shift(1))
+
+# Drop NaN values created by the shift operation
+df_market = df_market.dropna(subset=['log_market_return'])
+
+# Convert date to weekly periods
+df_market['week'] = df_market['Date'].dt.to_period('W')
+
+# Aggregate market log returns to weekly
+weekly_market_returns = df_market.groupby('week')['log_market_return'].sum().reset_index()
+
+# Compute log returns if not already done
+df = df.sort_values(by='Date')
+df = df.dropna(subset=['log_return'])
+
+# Convert date to weekly periods
+df['week'] = df['date'].dt.to_period('W')
+
+# Aggregate stock log returns to weekly
+weekly_returns = df.groupby('week')['log_return'].sum().reset_index()
+
+# Merge weekly stock returns with market returns
+weekly_returns = weekly_returns.merge(weekly_market_returns, on='week', how='left')
+
+# Define event date and its corresponding week
+event_date = pd.to_datetime("2024-12-04")
+event_week = event_date.to_period('W')
+
+# Create dummy variables for 8 weeks before and after the event
+for i in range(-8, 9):
+    week_label = event_week + i
+    weekly_returns[f'dummy_{i}'] = (weekly_returns['week'] == week_label).astype(int)
+
+# Check the dataframe structure
+print(weekly_returns)
+weekly_returns.to_csv('/Users/Matthew/Desktop/The Master Folder/AFE/testing.csv')
+
+# Select the relevant columns: market returns and dummy variables
+X = weekly_returns[['log_market_return'] + [f'dummy_{i}' for i in range(-8, 9)]]
+
+# Set the dependent variable (y) as log_return
+y = weekly_returns['log_return']
+
+# Add a constant to the independent variable to account for the intercept
+X = sm.add_constant(X)
+X = X.replace([np.inf, -np.inf], np.nan).dropna()
+y = y.replace([np.inf, -np.inf], np.nan).dropna()
+
+# Ensure X and y are properly aligned
+X, y = X.align(y, join='inner', axis=0)
+
+# Run the regression
+model = sm.OLS(y, X).fit()
+
+
+
+# Print the summary of the regression
+print(model.summary())
+# Extract residuals and squared terms
+weekly_returns['residuals'] = model.resid
+weekly_returns['squared_residuals'] = weekly_returns['residuals']**2
+weekly_returns['squared_market_return'] = weekly_returns['log_market_return']**2
+
+# Prepare variance regression variables
+X_var = weekly_returns[['squared_market_return'] + [f'dummy_{i}' for i in range(-8, 9)]]
+y_var = weekly_returns['squared_residuals']
+X_var = sm.add_constant(X_var).dropna()
+y_var = y_var.dropna()
+X_var, y_var = X_var.align(y_var, join='inner', axis=0)
+
+# Run variance regression
+variance_model = sm.OLS(y_var, X_var).fit()
+print(variance_model.summary())
+
+# Read the dataset
+df_market = pd.read_csv('/Users/Matthew/Desktop/The Master Folder/AFE/market_data.csv', parse_dates=['Date'])
+
+# Ensure the data is sorted by date
+df_market = df_market.sort_values(by='Date')
+
+# Compute log market returns
+df_market['log_market_return'] = np.log(df_market['Close'] / df_market['Close'].shift(1))
+
+# Drop NaN values created by the shift operation
+df_market = df_market.dropna(subset=['log_market_return'])
+
+# Convert date to monthly periods
+df_market['month'] = df_market['Date'].dt.to_period('M')
+
+# Aggregate market log returns to monthly
+monthly_market_returns = df_market.groupby('month')['log_market_return'].sum().reset_index()
+
+# Read the stock return dataset
+df = df.sort_values(by='Date')
+df = df.dropna(subset=['log_return'])
+
+# Convert date to monthly periods
+df['month'] = df['date'].dt.to_period('M')
+
+# Aggregate stock log returns to monthly
+monthly_returns = df.groupby('month')['log_return'].sum().reset_index()
+
+# Merge monthly stock returns with market returns
+monthly_returns = monthly_returns.merge(monthly_market_returns, on='month', how='left')
+
+# Define event date and its corresponding month
+event_date = pd.to_datetime("2024-12-04")
+event_month = event_date.to_period('M')
+
+# Create dummy variables for 3 months before and after the event
+for i in range(-3, 4):  # 3 months before (-3, -2, -1) and 3 months after (1, 2, 3)
+    month_label = event_month + i
+    monthly_returns[f'dummy_{i}'] = (monthly_returns['month'] == month_label).astype(int)
+
+# Check the dataframe structure
+print(monthly_returns)
+monthly_returns.to_csv('/Users/Matthew/Desktop/The Master Folder/AFE/testing_monthly.csv')
+
+# Select the relevant columns: market returns and dummy variables
+X = monthly_returns[['log_market_return'] + [f'dummy_{i}' for i in range(-3, 4)]]
+
+# Set the dependent variable (y) as log_return
+y = monthly_returns['log_return']
+
+# Add a constant to the independent variable to account for the intercept
+X = sm.add_constant(X)
+X = X.replace([np.inf, -np.inf], np.nan).dropna()
+y = y.replace([np.inf, -np.inf], np.nan).dropna()
+
+# Ensure X and y are properly aligned
+X, y = X.align(y, join='inner', axis=0)
+
+# Run the regression
+model = sm.OLS(y, X).fit()
+
+# Print the summary of the regression
+print(model.summary())
+```
+
+Running the regression provides the result:
+
+$$
+r_t = \underset{(0.002)}{-0.0008} - \underset{(0.080)}{0.5915} r_{m,t}^{***} - \underset{(0.033)}{0.0294} I_{-8} + \underset{(0.033)}{0.0635} I_{-7} + \underset{(0.034)}{0.0061} I_{-6} + \underset{(0.034)}{0.0060} I_{-5}  
+$$
+
+$$
+- \underset{(0.034)}{0.0864} I_{-4}^{***} + \underset{(0.034)}{0.0470} I_{-3} - \underset{(0.034)}{0.0164} I_{-2} + \underset{(0.033)}{0.0026} I_{-1} + \underset{(0.033)}{0.0885} I_0^{***} + \underset{(0.033)}{0.1145} I_1^{***}  
+$$
+
+$$
+- \underset{(0.034)}{0.0266} I_2 + \underset{(0.033)}{0.0019} I_3 - \underset{(0.033)}{0.0135} I_4 - \underset{(0.034)}{0.0629} I_5^{**} + \underset{(0.034)}{0.0481} I_6  
+$$
+
+$$
+- \underset{(0.034)}{0.0236} I_7 - \underset{(0.034)}{0.0136} I_8 + \hat{u}
+$$
+
+
+The weekly dummies which were statistically significant at the 5% significance level are week of the event, the first week after the event, the fifth week afterwards, and the fourth week before it. As the assasination came as a surprise to everyone it is unlikely that the pre event dummy was more than a particularly impactful trading week. A quick internet search finds that that was the week in which they announced the aproval of dividends (Unitedhealth, 2024)(https://www.unitedhealthgroup.com/newsroom/press-releases.html). It is interesting that the post event effect lasted two weeks, with some significance to 5 weeks afterwards. The market adjusted realtively quickly to this highly dramatic event. The coefficient on the event period is large at 0.0885 which translates to a 9% increase in simple returns followed by the first week after having a very high coefficient of 0.1145 which is a 12% real rise. This does not really match what actually happened with the stock price, as it actually dropped substantually following the event. This effect could be explained by the splitting of weeks, which might have split the drop in stock price between them, making it statistically less impactful while capturing a large part of the recovery in that first week, or that the market as a whole went down in that period so this effect appeared lesser. Despite this inconsistency we can safely say that the assassination did not impact on the stock price for a very long time, as there was no statistically significant effect on the later dummies. 
+
+The short timeframe of the weekly dummies might inhibit our ability to observe the effects as we split patterns between weeks. Taking a larger timeframe for our windows might provide a better look at the impact of the assasination, we can increase the length of our dummies to one month and test for significance. Given that the only statisitically significant week in the post event period was in the first month we might expect this dummy to be relevant, if any are. We run the following regression
+
+$$
+r_t = \alpha + \beta_1 r_{m,t} + \sum^{3}_{i = -3} \delta_i I_{i} + \hat{u}
+$$
+
+```{=latex}
+\[ 
+  I_{i} 
+\begin{cases}
+  1 & if \ t = i \\
+  0 & otherwise
+\end{cases}
+\]
+```
+Where $t$ is the month. 
+
+The output of this regression is 
+$$
+r_t = \underset{(0.007)}{-0.0067} - \underset{(0.144)}{0.5860} r_{m,t}^{***} + \underset{(0.053)}{0.0445} I_{-3} + \underset{(0.053)}{0.0282} I_{-2} - \underset{(0.054)}{0.0303} I_{-1} + \underset{(0.053)}{0.1793} I_{0}^{***} 
+$$
+$$
+- \underset{(0.053)}{0.0607} I_{1} + \underset{(0.053)}{0.1585} I_{2}^{***} - \underset{(0.054)}{0.0278} I_{3}
+$$
+
+The larger month window size does not dramatically change the results. The event period is still significant with a highly positive coefficient. While the first month after the event is not significant, though it does have a negative coefficient which more accurately represents the price movements. Interestingly, the dummy for 2 months after the event is significant at the 1% level with another highly positive coefficient. These findings lead us to favour that the market conditions during the event period explain much of the negative price movements, with the timeframe after the event being of limited importance. We reject the null hypothesis that the event had no impact on the log return at the 1% significance level. We note, with mixed emotions, the efficiency of the market in recovering from this shock.  
+\newpage 
+
+# Bibliography
+\scriptsize
+Ball, R. & Brown, P., 1968. An Empirical Evaluation of Accounting Income Numbers. Journal of Accounting Research, 6(2), pp.159-178.
+
+Binder, J.J., 1998. The Event Study Methodology Since 1969. Review of Quantitative Finance and Accounting, 11(2), pp.111-137.
+
+Bollerslev, T., 1986. Generalized Autoregressive Conditional Heteroskedasticity. Journal of Econometrics, 31(3), pp.307-327.
+
+Brown, S.J. & Warner, J.B., 1985. Using Daily Stock Returns: The Case of Event Studies. Journal of Financial Economics, 14(1), pp.3-31.
+
+Burnham, K.P. & Anderson, D.R., 2004. Multimodel inference: Understanding AIC and BIC in model selection. Sociological Methods & Research, 33(2), pp.261-304.
+
+Caldeira, J.F. & Moura, G.V., 2013. Selection of a portfolio of pairs based on cointegration: A statistical arbitrage strategy. Brazilian Review of Finance, 11(1), pp.49-80.
+
+Campbell, J.Y., Lo, A.W. & MacKinlay, A.C., 1997. The Econometrics of Financial Markets. Princeton University Press, Princeton, NJ.
+
+Do, B. & Faff, R., 2010. Does simple pairs trading still work? Financial Analysts Journal, 66(4), pp.83-95.
+
+Engle, R.F., 1982. Autoregressive Conditional Heteroscedasticity with Estimates of the Variance of United Kingdom Inflation. Econometrica, 50(4), pp.987-1007.
+
+Engle, R.F. & Granger, C.W., 1987. Co-integration and error correction: Representation, estimation, and testing. Econometrica, 55(2), pp.251-276.
+
+Fama, E.F., 1970. Efficient Capital Markets: A Review of Theory and Empirical Work. The Journal of Finance, 25(2), pp.383-417.
+
+Fama, E.F., Fisher, L., Jensen, M.C. & Roll, R., 1969. The Adjustment of Stock Prices to New Information. International Economic Review, 10(1), pp.1-21.
+
+Gatev, E., Goetzmann, W.N. & Rouwenhorst, K.G., 2006. Pairs trading: Performance of a relative-value arbitrage rule. Review of Financial Studies, 19(3), pp.797-827.
+
+Hurn, S., Martin, V.L., Phillips, P.C.B. & Yu, J., 2020. Financial Econometric Modeling. Oxford University Press, Oxford, UK.
+
+Lo, A.W., 1991. Long-term memory in stock market prices. Econometrica, 59(5), pp.1279-1313.
+
+Lo, A.W. & MacKinlay, A.C., 1988. Stock market prices do not follow random walks: Evidence from a simple specification test. Review of Financial Studies, 1(1), pp.41-66.
+
+Mandelbrot, B., 1963. The variation of certain speculative prices. Journal of Business, 36(4), pp.394-419.
+
+UnitedHealth Group, 2024. UnitedHealth Group Press Releases. [online] Available at: https://www.unitedhealthgroup.com/newsroom/press-releases.html [Accessed: 4/3/2025].
+
+\large 
+**Generative AI was used in the coding portion of the assignment, the specifics of which are in the python file.**
+
+\newpage
+
+# Figures
+
+
+
+```{python}
+#| output: true
+#| label: fig-stylised_facts
+#| fig-cap: "Stylised Facts Figures"
+import numpy as np
+import matplotlib.pyplot as plt
+from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
+from statsmodels.tsa.stattools import acf
+from scipy import stats
+
+# Load your data (adjust the path if needed)
+df = pd.read_excel('/Users/Matthew/Desktop/The Master Folder/AFE/Results.xlsx')
+df['date'] = pd.to_datetime(df['Date'])
+
+# Compute log returns for the asset
+df['log_return'] = np.log(df['Close'] / df['Close'].shift(1))
+df = df.dropna()
+df = df[df['date'] >= '2020-01-01']
+# Calculate squared log returns
+df['squared_log_returns'] = df['log_return']**2
+
+# Create a 3x2 grid for the subplots (we have 5 plots)
+fig, axs = plt.subplots(nrows=3, ncols=2, figsize=(20, 22))
+
+title_fs = 14  # title font size
+label_fs = 12  # label font size
+
+# --- Plot 1: Return Series Over Time ---
+ax = axs[0, 0]
+ax.plot(df['date'], df['log_return'], label='log_return', color='blue')
+ax.set_xlabel('Date', fontsize=label_fs)
+ax.set_ylabel('Log Return', fontsize=label_fs)
+ax.set_title('Return Series Over Time', fontsize=title_fs)
+ax.legend(fontsize=label_fs)
+ax.grid(True)
+
+# --- Plot 2: ACF of Squared Log Returns ---
+ax = axs[0, 1]
+plot_acf(df['squared_log_returns'].dropna(), lags=30, ax=ax)
+ax.set_title("ACF of Squared Log Returns", fontsize=title_fs)
+
+# --- Plot 3: Histogram of Log Returns with Normal Distribution Overlay ---
+ax = axs[1, 0]
+metric = 'log_return'
+mean_val = df[metric].mean()
+std_dev = df[metric].std()
+x = np.linspace(df[metric].min(), df[metric].max(), 100)
+scaling = len(df[metric]) * (df[metric].max() - df[metric].min()) / 50
+y = stats.norm.pdf(x, mean_val, std_dev) * scaling
+ax.hist(df[metric], bins=50, alpha=0.75, color='blue', edgecolor='black', label="Data Histogram")
+ax.plot(x, y, 'r', linewidth=2, label="Normal Distribution")
+ax.set_xlabel("Log Return", fontsize=label_fs)
+ax.set_ylabel('Frequency', fontsize=label_fs)
+ax.set_title('Histogram of Log Returns', fontsize=title_fs)
+ax.legend(fontsize=label_fs)
+ax.grid(True)
+
+# --- Plot 4: ACF of Log Returns ---
+ax = axs[1, 1]
+plot_acf(df['log_return'].dropna(), lags=30, ax=ax)
+ax.set_title("ACF of Log Returns", fontsize=title_fs)
+
+# --- Plot 5: PACF of Log Returns ---
+ax = axs[2, 0]
+plot_pacf(df['log_return'].dropna(), lags=30, method='ywm', ax=ax)
+ax.set_title("PACF of Log Returns", fontsize=title_fs)
+
+# --- Optional: Leave the last subplot blank ---
+axs[2, 1].axis('off')  # Hide the empty subplot
+
+plt.tight_layout()
+plt.show()
+
+```
+
+
+```{python}
+#| output: true 
+#| label: fig-2
+#| fig-cap: ARMA and GARCH Models
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from statsmodels.tsa.arima.model import ARIMA
+from arch import arch_model
+
+# -------------------------------
+# Data Preparation
+# -------------------------------
+df = pd.read_excel('/Users/Matthew/Desktop/The Master Folder/AFE/Results.xlsx')
+df['date'] = pd.to_datetime(df['Date'])
+df['daily_close'] = df['Close']
+
+# Calculate log returns
+df['log_return'] = np.log(df['daily_close'] / df['daily_close'].shift(1))
+
+# Use data from 2020 onward and drop NA values
+df = df[df['date'] >= '2020-01-01'].dropna()
+
+# Prepare DataFrame: sort, set index, assign business-day frequency
+df['Date'] = pd.to_datetime(df['Date'])
+df = df.sort_values(by='Date').set_index('Date')
+df = df.asfreq('B')  # set business-day frequency
+# Scale log returns (×1000) to avoid numerical issues during estimation
+df['scaled_return'] = df['log_return'] * 1000
+
+# -------------------------------
+# Split Data: Training and Test
+# -------------------------------
+# Use all but last 20 observations as training and last 20 as test
+train = df.iloc[:-20]
+test = df.iloc[-20:]
+
+# -------------------------------
+# Model 1: ARMA(2,0,3) on Returns Alone
+# -------------------------------
+arma_model = ARIMA(train['scaled_return'], order=(2, 0, 3))
+arma_fit = arma_model.fit()
+
+
+# In-sample predictions and confidence intervals (back-scale to log returns)
+arma_pred_in = arma_fit.get_prediction().predicted_mean / 1000
+arma_ci_in = arma_fit.get_prediction().conf_int() / 1000
+arma_pred_in.index = train.index
+arma_ci_in.index = train.index
+
+# Compute in-sample performance metrics for ARMA
+arma_mse = np.mean((arma_pred_in - train['log_return'])**2)
+arma_rmse = np.sqrt(arma_mse)
+
+# 5-day out-of-sample forecast for ARMA
+arma_forecast_obj = arma_fit.get_forecast(steps=5)
+arma_forecast = arma_forecast_obj.predicted_mean / 1000
+arma_forecast_ci = arma_forecast_obj.conf_int() / 1000
+arma_forecast.index = test.index[:5]
+arma_forecast_ci.index = test.index[:5]
+
+# -------------------------------
+# Model 2: Integrated AR-GARCH Model
+# (Mean: AR(2); Volatility: GARCH(1,1))
+# -------------------------------
+# Clean training data for integrated model (drop non-finite values)
+train_clean = train[np.isfinite(train['scaled_return'])]
+integrated_model = arch_model(train_clean['scaled_return'], mean='AR', lags=3, vol='GARCH', p=1, q=1)
+integrated_fit = integrated_model.fit(disp='off')
+
+
+# In-sample fitted values for integrated model:
+# Compute fitted values as (actual scaled return - residuals), then back-scale.
+int_fitted_in = (train_clean['scaled_return'] - integrated_fit.resid) / 1000
+int_fitted_in.index = train_clean.index
+
+# Compute in-sample performance metrics for AR-GARCH
+int_mse = np.mean((int_fitted_in - train_clean['log_return'])**2)
+int_rmse = np.sqrt(int_mse)
+
+# --- Heteroskedastic Confidence Intervals for In-Sample Predictions ---
+# Obtain the fitted conditional standard deviation and scale back to log return scale
+int_cond_vol = integrated_fit.conditional_volatility / 1000
+# Construct the 95% CI using ±1.96*conditional std
+int_ci_in = pd.DataFrame({
+    'lower': int_fitted_in - 1.96 * int_cond_vol,
+    'upper': int_fitted_in + 1.96 * int_cond_vol
+}, index=train_clean.index)
+
+# 5-day out-of-sample forecast for integrated model:
+forecast_int = integrated_fit.forecast(horizon=5)
+int_forecast_mean = forecast_int.mean.iloc[0] / 1000   # point forecasts (Series of length 5)
+int_forecast_var  = forecast_int.variance.iloc[0]        # variance forecasts (Series of length 5)
+int_forecast_std  = np.sqrt(int_forecast_var) / 1000
+int_forecast_lower = int_forecast_mean - 1.96 * int_forecast_std
+int_forecast_upper = int_forecast_mean + 1.96 * int_forecast_std
+# Align forecast index with test dates
+int_forecast_mean.index = test.index[:5]
+int_forecast_lower.index = test.index[:5]
+int_forecast_upper.index = test.index[:5]
+int_forecast_ci = pd.DataFrame({'lower': int_forecast_lower, 'upper': int_forecast_upper}, index=test.index[:5])
+
+# Combine in-sample AR-GARCH predictions and out-of-sample forecast for the whole range
+int_pred_all = pd.concat([int_fitted_in, int_forecast_mean])
+
+# -------------------------------
+# Plotting: Separate Side-by-Side Graphs for Each Model
+# -------------------------------
+fig, axes = plt.subplots(1, 2, figsize=(16, 10))
+
+# ARMA Model Plot (Left)
+axes[0].plot(train.index, train['log_return'], label='Actual Log Returns', color='black', lw=1)
+axes[0].plot(train.index, arma_pred_in, label='ARMA Fitted', color='blue')
+axes[0].fill_between(train.index, arma_ci_in.iloc[:, 0], arma_ci_in.iloc[:, 1], color='blue', alpha=0.2)
+axes[0].plot(arma_forecast.index, arma_forecast, 'o', label='ARMA Forecast', color='blue')
+axes[0].fill_between(arma_forecast.index, arma_forecast_ci.iloc[:, 0], arma_forecast_ci.iloc[:, 1], color='blue', alpha=0.2)
+axes[0].set_title('ARMA(2,0,3) Model')
+axes[0].set_xlabel('Date')
+axes[0].set_ylabel('Log Return')
+axes[0].legend()
+axes[0].grid(True)
+
+# Integrated AR-GARCH Model Plot (Right)
+axes[1].plot(train.index, train['log_return'], label='Actual Log Returns', color='black', lw=1)
+axes[1].plot(int_pred_all.index, int_pred_all, label='AR-GARCH Prediction', color='red')
+# Add in-sample heteroskedastic CI
+axes[1].fill_between(int_ci_in.index, int_ci_in['lower'], int_ci_in['upper'], color='red', alpha=0.2, label='In-Sample 95% CI')
+# Mark the forecast period for clarity
+axes[1].plot(int_forecast_mean.index, int_forecast_mean, 'o', label='AR-GARCH Forecast', color='red')
+axes[1].fill_between(int_forecast_ci.index, int_forecast_ci['lower'], int_forecast_ci['upper'], color='red', alpha=0.2, label='Forecast 95% CI')
+axes[1].set_title('Integrated AR-GARCH Model')
+axes[1].set_xlabel('Date')
+axes[1].set_ylabel('Log Return')
+axes[1].legend()
+axes[1].grid(True)
+
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+
+
+
+#| output: true
+#| label: fig-3
+#| fig-cap: ARIMA with Heteroskedasticity
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from statsmodels.tsa.arima.model import ARIMA
+
+# -------------------------------
+# Asset Data Preparation
+# -------------------------------
+df2 = pd.read_excel('/Users/Matthew/Desktop/The Master Folder/AFE/Results.xlsx')
+df2['date'] = pd.to_datetime(df2['Date'])
+# Ensure data is sorted and set business-day frequency
+df2 = df2.sort_values('date').set_index('date').asfreq('B')
+# Compute log returns for the asset
+df2['log_return'] = np.log(df2['Close'] / df2['Close'].shift(1))
+df2 = df.dropna()
+
+# -------------------------------
+# Market Data Preparation (S&P 500)
+# -------------------------------
+df_market = pd.read_csv('/Users/Matthew/Desktop/The Master Folder/AFE/market_data.csv', parse_dates=['Date'])
+df_market = df_market.sort_values('Date').set_index('Date')
+# Compute log market returns
+df_market['log_market_return'] = np.log(df_market['Close'] / df_market['Close'].shift(1))
+df_market = df_market.dropna()
+
+# -------------------------------
+# Merge Asset and Market Data
+# -------------------------------
+df_model = df.join(df_market[['log_market_return']], how='inner')
+
+# -------------------------------
+# Split Data: Training and Test
+# -------------------------------
+# Use all but the last 20 observations for training
+train = df_model.iloc[:-20]
+test  = df_model.iloc[-20:]
+
+# -------------------------------
+# ARIMA with Exogenous Variable
+# -------------------------------
+# Fit an ARIMA(2,0,3) model with the market return as an exogenous variable
+model = ARIMA(train['log_return'], order=(2, 0, 3), exog=train[['log_market_return']])
+fit = model.fit()
+# print("ARIMA with Exogenous Variable Model Summary:")
+# print(fit.summary())
+
+# -------------------------------
+# In-Sample Predictions and Standard Performance Metrics
+# -------------------------------
+# Predict for the training sample using the same exogenous variable
+train_pred = fit.predict(start=train.index[0], end=train.index[-1], exog=train[['log_market_return']])
+# Compute standard in-sample performance metrics
+mse = np.mean((train_pred - train['log_return'])**2)
+rmse = np.sqrt(mse)
+# print("In-Sample MSE:", mse)
+# print("In-Sample RMSE:", rmse)
+
+# -------------------------------
+# Heteroskedastic Confidence Intervals (In-Sample)
+# -------------------------------
+# Compute residuals and a rolling volatility estimate (20-day window)
+train_resid = train['log_return'] - train_pred
+rolling_vol = train_resid.rolling(window=20, min_periods=5).std()
+
+# Standard 95% CI from ARIMA forecast (constant variance)
+standard_ci_lower = train_pred - 1.96 * fit.bse[0]  # not ideal: using first parameter's SE as a proxy
+standard_ci_upper = train_pred + 1.96 * fit.bse[0]
+
+# Heteroskedastic CI: using the rolling volatility
+het_ci_lower = train_pred - 1.96 * rolling_vol
+het_ci_upper = train_pred + 1.96 * rolling_vol
+
+# -------------------------------
+# Forecasting (Out-of-Sample)
+# -------------------------------
+forecast_horizon = 5
+exog_forecast = test[['log_market_return']].iloc[:forecast_horizon]
+forecast = fit.get_forecast(steps=forecast_horizon, exog=exog_forecast)
+predicted_mean = forecast.predicted_mean
+conf_int = forecast.conf_int()  # standard constant-variance CI
+
+# For the heteroskedastic forecast CI we use the last observed rolling volatility
+last_vol = rolling_vol.iloc[-1]
+het_forecast_lower = predicted_mean - 1.96 * last_vol
+het_forecast_upper = predicted_mean + 1.96 * last_vol
+
+# Set forecast index properly
+predicted_mean.index = test.index[:forecast_horizon]
+conf_int.index = test.index[:forecast_horizon]
+het_forecast_lower.index = test.index[:forecast_horizon]
+het_forecast_upper.index = test.index[:forecast_horizon]
+
+# -------------------------------
+# Combine In-Sample and Forecast Predictions
+# -------------------------------
+full_pred = pd.concat([train_pred, predicted_mean])
+full_actual = pd.concat([train['log_return'], test['log_return']])
+
+# -------------------------------
+# Plotting
+# -------------------------------
+plt.figure(figsize=(12, 8))
+plt.plot(train.index, train['log_return'], label='Train Actual', color='blue')
+plt.plot(train_pred.index, train_pred, label='In-Sample Prediction', color='green')
+
+# Heteroskedastic in-sample CI
+plt.fill_between(train_pred.index, het_ci_lower, het_ci_upper,
+                 color='green', alpha=0.2, label='In-Sample 95% CI (Hetero)')
+
+plt.title("ARIMA(2,0,3) Forecast with Exogenous Market Return\nand Heteroskedastic Confidence Intervals")
+plt.xlabel("Date")
+plt.ylabel("Log Return")
+plt.legend()
+plt.tight_layout()
+plt.show()
+
+# -------------------------------
+# LaTeX Table for Forecast Outputs (Standard & Heteroskedastic)
+# -------------------------------
+forecast_df = pd.DataFrame({
+    'Standard Point Forecast': predicted_mean,
+    'Standard Lower 95% CI': conf_int.iloc[:, 0],
+    'Standard Upper 95% CI': conf_int.iloc[:, 1],
+    'Hetero Lower 95% CI': het_forecast_lower,
+    'Hetero Upper 95% CI': het_forecast_upper,
+})
+latex_table = forecast_df.to_latex(float_format="%.4f")
+# print("\nLaTeX Formatted Forecast Table:\n")
+# print(latex_table)
+
+# -------------------------------
+# LaTeX Table for In-Sample Performance Metrics
+# -------------------------------
+performance_df = pd.DataFrame({
+    'In-Sample MSE': [mse],
+    'In-Sample RMSE': [rmse]
+}, index=['ARIMA w/ Exog'])
+latex_perf_table = performance_df.to_latex(float_format="%.6f")
+# print("\nLaTeX Formatted In-Sample Performance Table:\n")
+# print(latex_perf_table)
+
+```
